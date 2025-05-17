@@ -47,9 +47,11 @@ export function validateGetCardsListRequest(args: Record<string, unknown>): { li
 
 export function validateGetRecentActivityRequest(args: Record<string, unknown>): {
   limit?: number;
+  boardId?: string;
 } {
   return {
     limit: validateOptionalNumber(args.limit),
+    boardId: validateOptionalString((args as any).boardId),
   };
 }
 
@@ -100,12 +102,16 @@ export function validateArchiveCardRequest(args: Record<string, unknown>): { car
   };
 }
 
-export function validateAddListRequest(args: Record<string, unknown>): { name: string } {
+export function validateAddListRequest(args: Record<string, unknown>): {
+  name: string;
+  boardId?: string;
+} {
   if (!args.name) {
     throw new McpError(ErrorCode.InvalidParams, 'name is required');
   }
   return {
     name: validateString(args.name, 'name'),
+    boardId: validateOptionalString((args as any).boardId),
   };
 }
 
@@ -343,4 +349,11 @@ export function validateRemoveMemberFromCardRequest(args: Record<string, unknown
     throw new McpError(ErrorCode.InvalidParams, 'memberId must be a string');
   }
   return { cardId: args.cardId, memberId: args.memberId };
+}
+
+// Validate GetLists with optional board override
+export function validateGetListsRequest(args: Record<string, unknown>): { boardId?: string } {
+  return {
+    boardId: validateOptionalString((args as any).boardId),
+  };
 }

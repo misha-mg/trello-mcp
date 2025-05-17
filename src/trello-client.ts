@@ -7,6 +7,7 @@ import {
   TrelloConfig,
   TrelloList,
   TrelloLabel,
+  TrelloBoard,
 } from './types.js';
 
 export class TrelloClient {
@@ -54,17 +55,20 @@ export class TrelloClient {
     });
   }
 
-  async getLists(): Promise<TrelloList[]> {
+  async getLists(boardIdOverride?: string): Promise<TrelloList[]> {
+    const boardId = boardIdOverride ?? this.config.boardId;
     return this.handleRequest(async () => {
-      const response = await this.axiosInstance.get(`/boards/${this.config.boardId}/lists`);
+      const response = await this.axiosInstance.get(`/boards/${boardId}/lists`);
       return response.data;
     });
   }
 
-  async getRecentActivity(limit: number = 10): Promise<TrelloAction[]> {
+  async getRecentActivity(limit?: number, boardIdOverride?: string): Promise<TrelloAction[]> {
+    const boardId = boardIdOverride ?? this.config.boardId;
+    const paramLimit = limit ?? 10;
     return this.handleRequest(async () => {
-      const response = await this.axiosInstance.get(`/boards/${this.config.boardId}/actions`, {
-        params: { limit },
+      const response = await this.axiosInstance.get(`/boards/${boardId}/actions`, {
+        params: { limit: paramLimit },
       });
       return response.data;
     });
@@ -129,11 +133,12 @@ export class TrelloClient {
     });
   }
 
-  async addList(name: string): Promise<TrelloList> {
+  async addList(name: string, boardIdOverride?: string): Promise<TrelloList> {
+    const boardId = boardIdOverride ?? this.config.boardId;
     return this.handleRequest(async () => {
       const response = await this.axiosInstance.post('/lists', {
         name,
-        idBoard: this.config.boardId,
+        idBoard: boardId,
       });
       return response.data;
     });
@@ -283,6 +288,14 @@ export class TrelloClient {
   async removeMemberFromCard(cardId: string, memberId: string): Promise<any> {
     return this.handleRequest(async () => {
       const response = await this.axiosInstance.delete(`/cards/${cardId}/idMembers/${memberId}`);
+      return response.data;
+    });
+  }
+
+  // Get all boards that the authenticated member belongs to
+  async getBoards(): Promise<TrelloBoard[]> {
+    return this.handleRequest(async () => {
+      const response = await this.axiosInstance.get('/members/me/boards');
       return response.data;
     });
   }

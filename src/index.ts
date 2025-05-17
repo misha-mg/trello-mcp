@@ -11,6 +11,7 @@ import {
 import { TrelloClient } from './trello-client.js';
 import {
   validateGetCardsListRequest,
+  validateGetListsRequest,
   validateGetRecentActivityRequest,
   validateAddCardRequest,
   validateUpdateCardRequest,
@@ -90,6 +91,20 @@ class TrelloServer {
           description: 'Retrieve all lists from the specified board',
           inputSchema: {
             type: 'object',
+            properties: {
+              boardId: {
+                type: 'string',
+                description: 'ID of the board to fetch lists from (optional)',
+              },
+            },
+            required: [],
+          },
+        },
+        {
+          name: 'get_boards',
+          description: 'Fetch boards that member belongs to',
+          inputSchema: {
+            type: 'object',
             properties: {},
             required: [],
           },
@@ -103,6 +118,10 @@ class TrelloServer {
               limit: {
                 type: 'number',
                 description: 'Number of activities to fetch (default: 10)',
+              },
+              boardId: {
+                type: 'string',
+                description: 'ID of the board to fetch activity from (optional)',
               },
             },
             required: [],
@@ -215,6 +234,10 @@ class TrelloServer {
               name: {
                 type: 'string',
                 description: 'Name of the new list',
+              },
+              boardId: {
+                type: 'string',
+                description: 'ID of the board to add the list to (optional)',
               },
             },
             required: ['name'],
@@ -446,15 +469,26 @@ class TrelloServer {
           }
 
           case 'get_lists': {
-            const lists = await this.trelloClient.getLists();
+            const validArgs = validateGetListsRequest(args);
+            const lists = await this.trelloClient.getLists(validArgs.boardId);
             return {
               content: [{ type: 'text', text: JSON.stringify(lists, null, 2) }],
             };
           }
 
+          case 'get_boards': {
+            const boards = await this.trelloClient.getBoards();
+            return {
+              content: [{ type: 'text', text: JSON.stringify(boards, null, 2) }],
+            };
+          }
+
           case 'get_recent_activity': {
             const validArgs = validateGetRecentActivityRequest(args);
-            const activity = await this.trelloClient.getRecentActivity(validArgs.limit);
+            const activity = await this.trelloClient.getRecentActivity(
+              validArgs.limit,
+              validArgs.boardId
+            );
             return {
               content: [{ type: 'text', text: JSON.stringify(activity, null, 2) }],
             };
@@ -494,7 +528,7 @@ class TrelloServer {
 
           case 'add_list_to_board': {
             const validArgs = validateAddListRequest(args);
-            const list = await this.trelloClient.addList(validArgs.name);
+            const list = await this.trelloClient.addList(validArgs.name, validArgs.boardId);
             return {
               content: [{ type: 'text', text: JSON.stringify(list, null, 2) }],
             };
