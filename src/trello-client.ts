@@ -1,0 +1,269 @@
+import axios, { AxiosInstance } from 'axios';
+import { createTrelloRateLimiters } from './rate-limiter.js';
+import {
+  TrelloAction,
+  TrelloAttachment,
+  TrelloCard,
+  TrelloConfig,
+  TrelloList,
+  TrelloLabel,
+} from './types.js';
+
+export class TrelloClient {
+  private axiosInstance: AxiosInstance;
+  private rateLimiter;
+
+  constructor(private config: TrelloConfig) {
+    this.axiosInstance = axios.create({
+      baseURL: 'https://api.trello.com/1',
+      params: {
+        key: config.apiKey,
+        token: config.token,
+      },
+    });
+
+    this.rateLimiter = createTrelloRateLimiters();
+
+    // Add rate limiting interceptor
+    this.axiosInstance.interceptors.request.use(async config => {
+      await this.rateLimiter.waitForAvailableToken();
+      return config;
+    });
+  }
+
+  private async handleRequest<T>(request: () => Promise<T>): Promise<T> {
+    try {
+      return await request();
+    } catch (error) {
+      if (axios.isAxiosError(error)) {
+        if (error.response?.status === 429) {
+          // Rate limit exceeded, wait and retry
+          await new Promise(resolve => setTimeout(resolve, 1000));
+          return this.handleRequest(request);
+        }
+        throw new Error(`Trello API error: ${error.response?.data?.message ?? error.message}`);
+      }
+      throw error;
+    }
+  }
+
+  async getCardsByList(listId: string): Promise<TrelloCard[]> {
+    return this.handleRequest(async () => {
+      const response = await this.axiosInstance.get(`/lists/${listId}/cards`);
+      return response.data;
+    });
+  }
+
+  async getLists(): Promise<TrelloList[]> {
+    return this.handleRequest(async () => {
+      const response = await this.axiosInstance.get(`/boards/${this.config.boardId}/lists`);
+      return response.data;
+    });
+  }
+
+  async getRecentActivity(limit: number = 10): Promise<TrelloAction[]> {
+    return this.handleRequest(async () => {
+      const response = await this.axiosInstance.get(`/boards/${this.config.boardId}/actions`, {
+        params: { limit },
+      });
+      return response.data;
+    });
+  }
+
+  async addCard(params: {
+    listId: string;
+    name: string;
+    description?: string;
+    dueDate?: string;
+    labels?: string[];
+  }): Promise<TrelloCard> {
+    return this.handleRequest(async () => {
+      const response = await this.axiosInstance.post('/cards', {
+        idList: params.listId,
+        name: params.name,
+        desc: params.description,
+        due: params.dueDate,
+        idLabels: params.labels,
+      });
+      return response.data;
+    });
+  }
+
+  async updateCard(params: {
+    cardId: string;
+    name?: string;
+    description?: string;
+    dueDate?: string;
+    labels?: string[];
+  }): Promise<TrelloCard> {
+    return this.handleRequest(async () => {
+      const response = await this.axiosInstance.put(`/cards/${params.cardId}`, {
+        name: params.name,
+        desc: params.description,
+        due: params.dueDate,
+        idLabels: params.labels,
+      });
+      return response.data;
+    });
+  }
+
+  async archiveCard(cardId: string): Promise<TrelloCard> {
+    return this.handleRequest(async () => {
+      const response = await this.axiosInstance.put(`/cards/${cardId}`, {
+        closed: true,
+      });
+      return response.data;
+    });
+  }
+
+  async moveCard(cardId: string, listId: string): Promise<TrelloCard> {
+    return this.handleRequest(async () => {
+      const response = await this.axiosInstance.put(`/cards/${cardId}`, {
+        idList: listId,
+      });
+      return response.data;
+    });
+  }
+
+  async addList(name: string): Promise<TrelloList> {
+    return this.handleRequest(async () => {
+      const response = await this.axiosInstance.post('/lists', {
+        name,
+        idBoard: this.config.boardId,
+      });
+      return response.data;
+    });
+  }
+
+  async archiveList(listId: string): Promise<TrelloList> {
+    return this.handleRequest(async () => {
+      const response = await this.axiosInstance.put(`/lists/${listId}/closed`, {
+        value: true,
+      });
+      return response.data;
+    });
+  }
+
+  async getMyCards(): Promise<TrelloCard[]> {
+    return this.handleRequest(async () => {
+      const response = await this.axiosInstance.get('/members/me/cards');
+      return response.data;
+    });
+  }
+
+  async attachImageToCard(
+    cardId: string,
+    imageUrl: string,
+    name?: string
+  ): Promise<TrelloAttachment> {
+    return this.handleRequest(async () => {
+      // Attaching an image directly from URL without downloading it
+      const response = await this.axiosInstance.post(`/cards/${cardId}/attachments`, {
+        url: imageUrl,
+        name: name || 'Image Attachment',
+      });
+      return response.data;
+    });
+  }
+
+  async createChecklistOnCard(
+    cardId: string,
+    name?: string,
+    idChecklistSource?: string,
+    pos?: string | number
+  ): Promise<any> {
+    return this.handleRequest(async () => {
+      const response = await this.axiosInstance.post(`/cards/${cardId}/checklists`, {
+        name,
+        idChecklistSource,
+        pos,
+      });
+      return response.data;
+    });
+  }
+
+  async updateCheckItemOnCard(params: {
+    cardId: string;
+    idCheckItem: string;
+    name?: string;
+    state?: string;
+    idChecklist?: string;
+    pos?: string | number;
+    due?: string;
+    dueReminder?: number;
+    idMember?: string;
+  }): Promise<any> {
+    return this.handleRequest(async () => {
+      const response = await this.axiosInstance.put(
+        `/cards/${params.cardId}/checkItem/${params.idCheckItem}`,
+        {
+          name: params.name,
+          state: params.state,
+          idChecklist: params.idChecklist,
+          pos: params.pos,
+          due: params.due,
+          dueReminder: params.dueReminder,
+          idMember: params.idMember,
+        }
+      );
+      return response.data;
+    });
+  }
+
+  async createCheckItemOnChecklist(params: {
+    checklistId: string;
+    name: string;
+    pos?: string | number;
+    checked?: boolean;
+    due?: string;
+    dueReminder?: number;
+    idMember?: string;
+  }): Promise<any> {
+    return this.handleRequest(async () => {
+      const response = await this.axiosInstance.post(
+        `/checklists/${params.checklistId}/checkItems`,
+        {
+          name: params.name,
+          pos: params.pos,
+          checked: params.checked,
+          due: params.due,
+          dueReminder: params.dueReminder,
+          idMember: params.idMember,
+        }
+      );
+      return response.data;
+    });
+  }
+
+  async createLabel(params: {
+    name: string;
+    color: string;
+    idBoard: string;
+  }): Promise<TrelloLabel> {
+    return this.handleRequest(async () => {
+      const response = await this.axiosInstance.post('/labels', {
+        name: params.name,
+        color: params.color,
+        idBoard: params.idBoard,
+      });
+      return response.data;
+    });
+  }
+
+  async getLabel(labelId: string): Promise<TrelloLabel> {
+    return this.handleRequest(async () => {
+      const response = await this.axiosInstance.get(`/labels/${labelId}`);
+      return response.data;
+    });
+  }
+
+  async updateLabel(params: { id: string; name?: string; color?: string }): Promise<TrelloLabel> {
+    return this.handleRequest(async () => {
+      const response = await this.axiosInstance.put(`/labels/${params.id}`, {
+        name: params.name,
+        color: params.color,
+      });
+      return response.data;
+    });
+  }
+}
