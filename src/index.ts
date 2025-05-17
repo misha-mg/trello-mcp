@@ -188,6 +188,33 @@ function validateUpdateLabelRequest(args: Record<string, unknown>): {
   return args as { id: string; name?: string; color?: string };
 }
 
+// Basic validators for Add/Remove Member actions, consider moving to validators.ts
+function validateAddMemberToCardRequest(args: Record<string, unknown>): {
+  cardId: string;
+  memberId: string;
+} {
+  if (typeof args.cardId !== 'string') {
+    throw new McpError(ErrorCode.InvalidParams, 'cardId must be a string');
+  }
+  if (typeof args.memberId !== 'string') {
+    throw new McpError(ErrorCode.InvalidParams, 'memberId must be a string');
+  }
+  return { cardId: args.cardId, memberId: args.memberId };
+}
+
+function validateRemoveMemberFromCardRequest(args: Record<string, unknown>): {
+  cardId: string;
+  memberId: string;
+} {
+  if (typeof args.cardId !== 'string') {
+    throw new McpError(ErrorCode.InvalidParams, 'cardId must be a string');
+  }
+  if (typeof args.memberId !== 'string') {
+    throw new McpError(ErrorCode.InvalidParams, 'memberId must be a string');
+  }
+  return { cardId: args.cardId, memberId: args.memberId };
+}
+
 class TrelloServer {
   private server: Server;
   private trelloClient: TrelloClient;
@@ -560,6 +587,30 @@ class TrelloServer {
             required: ['id'],
           },
         },
+        {
+          name: 'add_member_to_card',
+          description: 'Add a member to a card',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              cardId: { type: 'string', description: 'ID of the card to add the member to' },
+              memberId: { type: 'string', description: 'ID of the member to add' },
+            },
+            required: ['cardId', 'memberId'],
+          },
+        },
+        {
+          name: 'remove_member_from_card',
+          description: 'Remove a member from a card',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              cardId: { type: 'string', description: 'ID of the card to remove the member from' },
+              memberId: { type: 'string', description: 'ID of the member to remove' },
+            },
+            required: ['cardId', 'memberId'],
+          },
+        },
       ],
     }));
 
@@ -738,6 +789,28 @@ class TrelloServer {
             });
             return {
               content: [{ type: 'text', text: JSON.stringify(label, null, 2) }],
+            };
+          }
+
+          case 'add_member_to_card': {
+            const validArgs = validateAddMemberToCardRequest(args);
+            const card = await this.trelloClient.addMemberToCard(
+              validArgs.cardId,
+              validArgs.memberId
+            );
+            return {
+              content: [{ type: 'text', text: JSON.stringify(card, null, 2) }],
+            };
+          }
+
+          case 'remove_member_from_card': {
+            const validArgs = validateRemoveMemberFromCardRequest(args);
+            const result = await this.trelloClient.removeMemberFromCard(
+              validArgs.cardId,
+              validArgs.memberId
+            );
+            return {
+              content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
             };
           }
 

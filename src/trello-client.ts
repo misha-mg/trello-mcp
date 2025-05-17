@@ -76,6 +76,7 @@ export class TrelloClient {
     description?: string;
     dueDate?: string;
     labels?: string[];
+    members?: string[];
   }): Promise<TrelloCard> {
     return this.handleRequest(async () => {
       const response = await this.axiosInstance.post('/cards', {
@@ -84,6 +85,7 @@ export class TrelloClient {
         desc: params.description,
         due: params.dueDate,
         idLabels: params.labels,
+        idMembers: params.members,
       });
       return response.data;
     });
@@ -95,6 +97,7 @@ export class TrelloClient {
     description?: string;
     dueDate?: string;
     labels?: string[];
+    members?: string[];
   }): Promise<TrelloCard> {
     return this.handleRequest(async () => {
       const response = await this.axiosInstance.put(`/cards/${params.cardId}`, {
@@ -102,6 +105,7 @@ export class TrelloClient {
         desc: params.description,
         due: params.dueDate,
         idLabels: params.labels,
+        idMembers: params.members,
       });
       return response.data;
     });
@@ -263,6 +267,22 @@ export class TrelloClient {
         name: params.name,
         color: params.color,
       });
+      return response.data;
+    });
+  }
+
+  async addMemberToCard(cardId: string, memberId: string): Promise<TrelloCard> {
+    return this.handleRequest(async () => {
+      const response = await this.axiosInstance.post(`/cards/${cardId}/idMembers`, {
+        value: memberId,
+      });
+      return response.data;
+    });
+  }
+
+  async removeMemberFromCard(cardId: string, memberId: string): Promise<any> {
+    return this.handleRequest(async () => {
+      const response = await this.axiosInstance.delete(`/cards/${cardId}/idMembers/${memberId}`);
       return response.data;
     });
   }
