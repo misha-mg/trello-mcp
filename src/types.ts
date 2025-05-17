@@ -85,3 +85,14 @@ export interface RateLimiter {
   canMakeRequest(): boolean;
   waitForAvailableToken(): Promise<void>;
 }
+
+export interface TrelloBoard {
+  id: string;
+  name: string;
+  desc: string;
+  closed: boolean;
+  pinned: boolean;
+  url: string;
+  shortLink: string;
+  dateLastActivity: string;
+}
