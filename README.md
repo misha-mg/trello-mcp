@@ -1,85 +1,39 @@
 # MCP Server Trello
-[![smithery badge](https://smithery.ai/badge/@modelcontextprotocol/mcp-server-trello)](https://smithery.ai/server/@modelcontextprotocol/mcp-server-trello)
 
-A Model Context Protocol (MCP) server that provides tools for interacting with Trello boards. This server enables seamless integration with Trello's API while handling rate limiting, type safety, and error handling automatically.
+A Model Context Protocol (MCP) server for Trello boards. It exposes Trello operations as MCP tools, validates inputs before hitting the API, and applies request throttling to stay within Trello limits.
 
-<a href="https://glama.ai/mcp/servers/klqkamy7wt"><img width="380" height="200" src="https://glama.ai/mcp/servers/klqkamy7wt/badge" alt="Server Trello MCP server" /></a>
+## What It Supports
 
-## Changelog
+- Board discovery with `get_boards`
+- Board and list inspection
+- Card creation, update, archive, and movement
+- Attachments by image URL
+- Checklists and checklist items
+- Labels
+- Card member assignment
 
-### 0.1.2
+## Requirements
 
-- Added Docker support with multi-stage build
-- Improved security by moving environment variables to `.env`
-- Added Docker Compose configuration
-- Added `.env.template` for easier setup
+- Node.js 16+
+- A Trello API key
+- A Trello token
+- A Trello board ID
 
-### 0.1.1
+Create Trello credentials here:
 
-- Added `move_card` tool to move cards between lists
-- Improved documentation
-
-### 0.1.0
-
-- Initial release with basic Trello board management features
-
-### 0.1.3
-
-- Added new tools and features:
-  - `attach_image_to_card` (Attach an image to a card)
-  - `create_checklist_on_card` (Create a new checklist on a card)
-  - `update_checkitem_on_card` (Update an item in a checklist on a card)
-  - `create_checkitem_on_checklist` (Add a new check item to a checklist)
-  - `add_member_to_card` (Add a member to a card)
-  - `remove_member_from_card` (Remove a member from a card)
-  - `get_label`, `create_label`, `update_label` (CRUD operations for labels)
-
-## Features
-
-- **Full Trello Board Integration**: Interact with cards, lists, and board activities
-- **Built-in Rate Limiting**: Respects Trello's API limits (300 requests/10s per API key, 100 requests/10s per token)
-- **Type-Safe Implementation**: Written in TypeScript with comprehensive type definitions
-- **Input Validation**: Robust validation for all API inputs
-- **Error Handling**: Graceful error handling with informative messages
-
-## Installation
-
-### Docker Installation (Recommended)
-
-The easiest way to run the server is using Docker:
-
-1. Clone the repository:
-```bash
-git clone https://github.com/delorenj/mcp-server-trello
-cd mcp-server-trello
-```
-
-2. Copy the environment template and fill in your Trello credentials:
-```bash
-cp .env.template .env
-```
-
-3. Build and run with Docker Compose:
-```bash
-docker compose up --build
-```
-
-### Installing via Smithery
-
-To install Trello Server for Claude Desktop automatically via [Smithery](https://smithery.ai/server/@modelcontextprotocol/mcp-server-trello):
-
-```bash
-npx -y @smithery/cli install @modelcontextprotocol/mcp-server-trello --client claude
-```
-
-### Manual Installation
-```bash
-npm install @delorenj/mcp-server-trello
-```
+- API key: <https://trello.com/app-key>
+- Token: generate from the Trello authorization flow
+- Board ID: either inspect the board JSON or use `get_boards` and copy the `id`
 
 ## Configuration
 
-The server can be configured using environment variables. Create a `.env` file in the root directory with the following variables:
+Copy the provided example file and fill in your values:
+
+```bash
+cp example.env .env
+```
+
+Required variables:
 
 ```env
 TRELLO_API_KEY=your-api-key
@@ -87,205 +41,166 @@ TRELLO_TOKEN=your-token
 TRELLO_BOARD_ID=your-board-id
 ```
 
-You can get these values from:
-- API Key: https://trello.com/app-key
-- Token: Generate using your API key
-- Board ID: Found in the board URL
+`TRELLO_BOARD_ID` is the default board used by tools such as `get_lists`, `get_recent_activity`, and `add_list_to_board`. Some tools also accept a board override explicitly.
 
-## Available Tools
+## Installation
 
-### get_cards_by_list_id
-
-Fetch all cards from a specific list.
-
-```typescript
-{
-  name: 'get_cards_by_list_id',
-  arguments: {
-    listId: string  // ID of the Trello list
-  }
-}
-```
-
-### get_lists
-
-Retrieve all lists from the configured board.
-
-```typescript
-{
-  name: 'get_lists',
-  arguments: {}
-}
-```
-
-### get_recent_activity
-
-Fetch recent activity on the board.
-
-```typescript
-{
-  name: 'get_recent_activity',
-  arguments: {
-    limit?: number  // Optional: Number of activities to fetch (default: 10)
-  }
-}
-```
-
-### add_card_to_list
-
-Add a new card to a specified list.
-
-```typescript
-{
-  name: 'add_card_to_list',
-  arguments: {
-    listId: string,       // ID of the list to add the card to
-    name: string,         // Name of the card
-    description?: string, // Optional: Description of the card
-    dueDate?: string,    // Optional: Due date (ISO 8601 format)
-    labels?: string[]    // Optional: Array of label IDs
-  }
-}
-```
-
-### update_card_details
-
-Update an existing card's details.
-
-```typescript
-{
-  name: 'update_card_details',
-  arguments: {
-    cardId: string,       // ID of the card to update
-    name?: string,        // Optional: New name for the card
-    description?: string, // Optional: New description
-    dueDate?: string,    // Optional: New due date (ISO 8601 format)
-    labels?: string[]    // Optional: New array of label IDs
-  }
-}
-```
-
-### archive_card
-
-Send a card to the archive.
-
-```typescript
-{
-  name: 'archive_card',
-  arguments: {
-    cardId: string  // ID of the card to archive
-  }
-}
-```
-
-### add_list_to_board
-
-Add a new list to the board.
-
-```typescript
-{
-  name: 'add_list_to_board',
-  arguments: {
-    name: string  // Name of the new list
-  }
-}
-```
-
-### archive_list
-
-Send a list to the archive.
-
-```typescript
-{
-  name: 'archive_list',
-  arguments: {
-    listId: string  // ID of the list to archive
-  }
-}
-```
-
-### get_my_cards
-
-Fetch all cards assigned to the current user.
-
-```typescript
-{
-  name: 'get_my_cards',
-  arguments: {}
-}
-```
-
-### move_card
-
-Move a card to a different list.
-
-```typescript
-{
-  name: 'move_card',
-  arguments: {
-    cardId: string,  // ID of the card to move
-    listId: string   // ID of the target list
-  }
-}
-```
-
-## Rate Limiting
-
-The server implements a token bucket algorithm for rate limiting to comply with Trello's API limits:
-
-- 300 requests per 10 seconds per API key
-- 100 requests per 10 seconds per token
-
-Rate limiting is handled automatically, and requests will be queued if limits are reached.
-
-## Error Handling
-
-The server provides detailed error messages for various scenarios:
-
-- Invalid input parameters
-- Rate limit exceeded
-- API authentication errors
-- Network issues
-- Invalid board/list/card IDs
-
-## Development
-
-### Prerequisites
-
-- Node.js 16 or higher
-- npm or yarn
-
-### Setup
-
-1. Clone the repository
+### From npm
 
 ```bash
-git clone https://github.com/delorenj/mcp-server-trello
+npm install @misha_mg/mcp-server-trello
+```
+
+### From source
+
+```bash
+git clone https://github.com/delorenj/mcp-server-trello.git
 cd mcp-server-trello
-```
-
-2. Install dependencies
-
-```bash
 npm install
-```
-
-3. Build the project
-
-```bash
 npm run build
 ```
 
+### With Docker
 
-## Contributing
+```bash
+docker compose up --build
+```
 
-Contributions are welcome!
+`compose.yml` expects the Trello environment variables to be available in your shell or `.env`.
+
+## Running the Server
+
+### Standard stdio transport
+
+```bash
+npm run build
+npm start
+```
+
+### Cursor helper
+
+```bash
+npm run build
+npm run start:cursor
+```
+
+`start:cursor` now proxies stdin/stdout correctly, so it can act as a transport wrapper for MCP clients that launch a command instead of the compiled server directly.
+
+### MCP Inspector
+
+```bash
+npm run build
+npm run inspector
+```
+
+## Tool Catalog
+
+### Board and list tools
+
+| Tool | Description |
+| --- | --- |
+| `get_boards` | List boards available to the authenticated user. |
+| `get_lists` | List lists for the configured board or an overridden `boardId`. |
+| `add_list_to_board` | Create a new list on the configured board or an overridden `boardId`. |
+| `archive_list` | Archive a list by `listId`. |
+| `get_recent_activity` | Fetch recent board activity, optionally limited by `limit` and `boardId`. |
+
+### Card tools
+
+| Tool | Description |
+| --- | --- |
+| `get_cards_by_list_id` | List cards in a Trello list. |
+| `add_card_to_list` | Create a card in a list. |
+| `update_card_details` | Update card name, description, due date, or labels. |
+| `move_card` | Move a card to another list. |
+| `archive_card` | Archive a card. |
+| `get_my_cards` | List cards assigned to the authenticated user. |
+| `attach_image_to_card` | Add an attachment to a card from an image URL. |
+
+### Checklist tools
+
+| Tool | Description |
+| --- | --- |
+| `create_checklist_on_card` | Create a checklist on a card. |
+| `update_checkitem_on_card` | Update a card checklist item. |
+| `create_checkitem_on_checklist` | Add a new checklist item. |
+
+### Label tools
+
+| Tool | Description |
+| --- | --- |
+| `get_label` | Fetch a label by ID. |
+| `create_label` | Create a label on a board. |
+| `update_label` | Update a label's name or color. |
+
+### Membership tools
+
+| Tool | Description |
+| --- | --- |
+| `add_member_to_card` | Assign a member to a card. |
+| `remove_member_from_card` | Remove a member from a card. |
+
+## Example Tool Calls
+
+Create a card:
+
+```json
+{
+  "name": "add_card_to_list",
+  "arguments": {
+    "listId": "65f0abc1234567890def1234",
+    "name": "Prepare launch checklist",
+    "description": "Create the Trello launch checklist for the release",
+    "dueDate": "2026-03-31T12:00:00.000Z"
+  }
+}
+```
+
+List cards assigned to the current user:
+
+```json
+{
+  "name": "get_my_cards"
+}
+```
+
+Create a label:
+
+```json
+{
+  "name": "create_label",
+  "arguments": {
+    "name": "Blocked",
+    "color": "red",
+    "idBoard": "65f0abc1234567890def9876"
+  }
+}
+```
+
+## Development
+
+Available scripts:
+
+- `npm run build` compiles TypeScript into `build/`
+- `npm run dev` runs the TypeScript entrypoint directly
+- `npm run lint` runs ESLint
+- `npm run format` formats `src/**/*.ts`
+- `npm run inspector` launches the MCP Inspector
+- `npm run test:server` launches the Inspector against the built server
+
+## Implementation Notes
+
+- Input validation happens before API calls.
+- Zero-argument tools accept omitted `arguments`; clients do not need to send an empty object.
+- HTTP `429` responses are retried with a bounded retry strategy.
+- Rate limiting is enforced before each request using Trello's documented quotas.
+
+## Limitations
+
+- This repository currently has no automated test suite.
+- Tools return raw Trello API payloads as formatted JSON text.
+- Some Trello endpoints return partial or shape-varying responses, so downstream clients should not assume every field is always present.
 
 ## License
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
-
-## Acknowledgments
-
-- Built with the [Model Context Protocol SDK](https://github.com/modelcontextprotocol/sdk)
-- Uses the [Trello REST API](https://developer.atlassian.com/cloud/trello/rest/)
+MIT. See [LICENSE](LICENSE).

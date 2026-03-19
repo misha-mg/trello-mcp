@@ -1,18 +1,24 @@
-import axios, { AxiosInstance } from 'axios';
-import { createTrelloRateLimiters } from './rate-limiter.js';
+import axios, { AxiosHeaders, AxiosInstance } from 'axios';
+import { createTrelloRateLimiter } from './rate-limiter.js';
 import {
   TrelloAction,
   TrelloAttachment,
   TrelloCard,
+  TrelloCheckItem,
+  TrelloChecklist,
   TrelloConfig,
   TrelloList,
   TrelloLabel,
   TrelloBoard,
+  RateLimiter,
 } from './types.js';
 
+const DEFAULT_RETRY_DELAY_MS = 1000;
+const MAX_RETRY_ATTEMPTS = 3;
+
 export class TrelloClient {
-  private axiosInstance: AxiosInstance;
-  private rateLimiter;
+  private readonly axiosInstance: AxiosInstance;
+  private readonly rateLimiter: RateLimiter;
 
   constructor(private config: TrelloConfig) {
     this.axiosInstance = axios.create({
@@ -23,7 +29,7 @@ export class TrelloClient {
       },
     });
 
-    this.rateLimiter = createTrelloRateLimiters();
+    this.rateLimiter = createTrelloRateLimiter();
 
     // Add rate limiting interceptor
     this.axiosInstance.interceptors.request.use(async config => {
@@ -32,20 +38,42 @@ export class TrelloClient {
     });
   }
 
-  private async handleRequest<T>(request: () => Promise<T>): Promise<T> {
+  private async handleRequest<T>(request: () => Promise<T>, attempt = 0): Promise<T> {
     try {
       return await request();
     } catch (error) {
       if (axios.isAxiosError(error)) {
-        if (error.response?.status === 429) {
-          // Rate limit exceeded, wait and retry
-          await new Promise(resolve => setTimeout(resolve, 1000));
-          return this.handleRequest(request);
+        const { response } = error;
+
+        if (response?.status === 429 && attempt < MAX_RETRY_ATTEMPTS) {
+          await new Promise(resolve =>
+            setTimeout(resolve, this.getRetryDelayMs(response.headers, attempt))
+          );
+          return this.handleRequest(request, attempt + 1);
         }
-        throw new Error(`Trello API error: ${error.response?.data?.message ?? error.message}`);
+        const errorMessage = response?.data?.message ?? response?.statusText ?? error.message;
+        throw new Error(`Trello API error: ${errorMessage}`);
       }
       throw error;
     }
+  }
+
+  private getRetryDelayMs(
+    headers: AxiosHeaders | Record<string, unknown>,
+    attempt: number
+  ): number {
+    const retryAfterValue =
+      headers instanceof AxiosHeaders ? headers.get('retry-after') : headers['retry-after'];
+
+    if (typeof retryAfterValue === 'string') {
+      const seconds = Number(retryAfterValue);
+
+      if (!Number.isNaN(seconds) && seconds >= 0) {
+        return Math.max(DEFAULT_RETRY_DELAY_MS, seconds * 1000);
+      }
+    }
+
+    return DEFAULT_RETRY_DELAY_MS * (attempt + 1);
   }
 
   async getCardsByList(listId: string): Promise<TrelloCard[]> {
@@ -180,7 +208,7 @@ export class TrelloClient {
     name?: string,
     idChecklistSource?: string,
     pos?: string | number
-  ): Promise<any> {
+  ): Promise<TrelloChecklist> {
     return this.handleRequest(async () => {
       const response = await this.axiosInstance.post(`/cards/${cardId}/checklists`, {
         name,
@@ -201,7 +229,7 @@ export class TrelloClient {
     due?: string;
     dueReminder?: number;
     idMember?: string;
-  }): Promise<any> {
+  }): Promise<TrelloCheckItem> {
     return this.handleRequest(async () => {
       const response = await this.axiosInstance.put(
         `/cards/${params.cardId}/checkItem/${params.idCheckItem}`,
@@ -227,7 +255,7 @@ export class TrelloClient {
     due?: string;
     dueReminder?: number;
     idMember?: string;
-  }): Promise<any> {
+  }): Promise<TrelloCheckItem> {
     return this.handleRequest(async () => {
       const response = await this.axiosInstance.post(
         `/checklists/${params.checklistId}/checkItems`,
@@ -285,7 +313,7 @@ export class TrelloClient {
     });
   }
 
-  async removeMemberFromCard(cardId: string, memberId: string): Promise<any> {
+  async removeMemberFromCard(cardId: string, memberId: string): Promise<unknown> {
     return this.handleRequest(async () => {
       const response = await this.axiosInstance.delete(`/cards/${cardId}/idMembers/${memberId}`);
       return response.data;

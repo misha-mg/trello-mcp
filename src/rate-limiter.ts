@@ -1,70 +1,74 @@
 import { RateLimiter } from './types.js';
 
-export class TokenBucketRateLimiter implements RateLimiter {
+const MAX_SLEEP_MS = 250;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+class TokenBucketRateLimiter {
   private tokens: number;
   private lastRefill: number;
-  private readonly maxTokens: number;
-  private readonly refillRate: number; // tokens per millisecond
-  private readonly refillInterval: number; // milliseconds
+  private readonly refillRatePerMs: number;
 
-  constructor(maxRequests: number, windowMs: number) {
-    this.maxTokens = maxRequests;
-    this.tokens = maxRequests;
+  constructor(
+    private readonly maxTokens: number,
+    windowMs: number
+  ) {
+    this.tokens = maxTokens;
     this.lastRefill = Date.now();
-    this.refillInterval = windowMs;
-    this.refillRate = maxRequests / windowMs;
+    this.refillRatePerMs = maxTokens / windowMs;
   }
 
-  private refillTokens(): void {
-    const now = Date.now();
-    const timePassed = now - this.lastRefill;
-    const newTokens = timePassed * this.refillRate;
-    this.tokens = Math.min(this.maxTokens, this.tokens + newTokens);
+  private refillTokens(now = Date.now()): void {
+    const elapsedMs = now - this.lastRefill;
+
+    if (elapsedMs <= 0) {
+      return;
+    }
+
+    this.tokens = Math.min(this.maxTokens, this.tokens + elapsedMs * this.refillRatePerMs);
     this.lastRefill = now;
   }
 
-  canMakeRequest(): boolean {
+  private getWaitTimeMs(): number {
     this.refillTokens();
+
     if (this.tokens >= 1) {
-      this.tokens -= 1;
-      return true;
+      return 0;
     }
-    return false;
+
+    return Math.max(1, Math.ceil((1 - this.tokens) / this.refillRatePerMs));
   }
 
   async waitForAvailableToken(): Promise<void> {
-    return new Promise(resolve => {
-      const check = () => {
-        if (this.canMakeRequest()) {
-          resolve();
-        } else {
-          // Calculate time until next token is available
-          const tokensNeeded = 1 - this.tokens;
-          const msToWait = (tokensNeeded / this.refillRate) * 1000;
-          setTimeout(check, Math.min(msToWait, 100)); // Check at most every 100ms
-        }
-      };
-      check();
-    });
+    for (;;) {
+      this.refillTokens();
+
+      if (this.tokens >= 1) {
+        this.tokens -= 1;
+        return;
+      }
+
+      await sleep(Math.min(this.getWaitTimeMs(), MAX_SLEEP_MS));
+    }
   }
 }
 
-// Create rate limiters based on Trello's limits
-export const createTrelloRateLimiters = () => {
-  const apiKeyLimiter = new TokenBucketRateLimiter(300, 10000); // 300 requests per 10 seconds
-  const tokenLimiter = new TokenBucketRateLimiter(100, 10000); // 100 requests per 10 seconds
+class CompositeRateLimiter implements RateLimiter {
+  constructor(private readonly limiters: TokenBucketRateLimiter[]) {}
 
-  return {
-    apiKeyLimiter,
-    tokenLimiter,
-    canMakeRequest(): boolean {
-      return apiKeyLimiter.canMakeRequest() && tokenLimiter.canMakeRequest();
-    },
-    async waitForAvailableToken(): Promise<void> {
-      await Promise.all([
-        apiKeyLimiter.waitForAvailableToken(),
-        tokenLimiter.waitForAvailableToken(),
-      ]);
-    },
-  };
-};
+  async waitForAvailableToken(): Promise<void> {
+    for (const limiter of this.limiters) {
+      await limiter.waitForAvailableToken();
+    }
+  }
+}
+
+export function createTrelloRateLimiter(): RateLimiter {
+  return new CompositeRateLimiter([
+    // Consume the tighter per-token quota first to avoid reserving a wider API-key slot too early.
+    new TokenBucketRateLimiter(100, 10_000),
+    new TokenBucketRateLimiter(300, 10_000),
+  ]);
+}

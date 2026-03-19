@@ -27,16 +27,10 @@ const server = spawn('node', [serverPath], {
   stdio: ['pipe', 'pipe', 'pipe'],
 });
 
-// Handle server output
-server.stdout.on('data', data => {
-  // Don't log to stdout to avoid interfering with MCP protocol
-  // Instead, log to stderr for debugging
-  process.stderr.write(`Server stdout: ${data}`);
-});
-
-server.stderr.on('data', data => {
-  process.stderr.write(`Server stderr: ${data}`);
-});
+// Proxy stdio so the parent process can act as the MCP transport for Cursor.
+process.stdin.pipe(server.stdin);
+server.stdout.pipe(process.stdout);
+server.stderr.pipe(process.stderr);
 
 server.on('close', code => {
   console.error(`Server process exited with code ${code}`);

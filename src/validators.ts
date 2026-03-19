@@ -1,195 +1,215 @@
-import { McpError, ErrorCode } from '@modelcontextprotocol/sdk/types.js';
+import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 
-export function validateString(value: unknown, field: string): string {
+type RequestArgs = Record<string, unknown>;
+
+function invalidParams(message: string): never {
+  throw new McpError(ErrorCode.InvalidParams, message);
+}
+
+function requireString(args: RequestArgs, field: string): string {
+  const value = args[field];
+
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    invalidParams(`${field} must be a non-empty string`);
+  }
+
+  return value;
+}
+
+function optionalString(args: RequestArgs, field: string): string | undefined {
+  const value = args[field];
+
+  if (value === undefined) {
+    return undefined;
+  }
+
   if (typeof value !== 'string') {
-    throw new McpError(ErrorCode.InvalidParams, `${field} must be a string`);
+    invalidParams(`${field} must be a string`);
   }
+
   return value;
 }
 
-export function validateOptionalString(value: unknown): string | undefined {
-  if (value === undefined) return undefined;
-  return validateString(value, 'value');
-}
+function optionalNumber(args: RequestArgs, field: string): number | undefined {
+  const value = args[field];
 
-export function validateNumber(value: unknown, field: string): number {
-  if (typeof value !== 'number') {
-    throw new McpError(ErrorCode.InvalidParams, `${field} must be a number`);
+  if (value === undefined) {
+    return undefined;
   }
+
+  if (typeof value !== 'number' || Number.isNaN(value)) {
+    invalidParams(`${field} must be a number`);
+  }
+
   return value;
 }
 
-export function validateOptionalNumber(value: unknown): number | undefined {
-  if (value === undefined) return undefined;
-  return validateNumber(value, 'value');
+function optionalBoolean(args: RequestArgs, field: string): boolean | undefined {
+  const value = args[field];
+
+  if (value === undefined) {
+    return undefined;
+  }
+
+  if (typeof value !== 'boolean') {
+    invalidParams(`${field} must be a boolean`);
+  }
+
+  return value;
 }
 
-export function validateStringArray(value: unknown): string[] {
+function optionalStringArray(args: RequestArgs, field: string): string[] | undefined {
+  const value = args[field];
+
+  if (value === undefined) {
+    return undefined;
+  }
+
   if (!Array.isArray(value) || !value.every(item => typeof item === 'string')) {
-    throw new McpError(ErrorCode.InvalidParams, 'Value must be an array of strings');
+    invalidParams(`${field} must be an array of strings`);
   }
+
   return value;
 }
 
-export function validateOptionalStringArray(value: unknown): string[] | undefined {
-  if (value === undefined) return undefined;
-  return validateStringArray(value);
+function optionalStringOrNumber(args: RequestArgs, field: string): string | number | undefined {
+  const value = args[field];
+
+  if (value === undefined) {
+    return undefined;
+  }
+
+  if (typeof value !== 'string' && typeof value !== 'number') {
+    invalidParams(`${field} must be a string or number`);
+  }
+
+  return value;
 }
 
-export function validateGetCardsListRequest(args: Record<string, unknown>): { listId: string } {
-  if (!args.listId) {
-    throw new McpError(ErrorCode.InvalidParams, 'listId is required');
+function validateUrl(value: string, field: string): string {
+  try {
+    new URL(value);
+    return value;
+  } catch {
+    invalidParams(`${field} must be a valid URL`);
   }
+}
+
+export function validateGetCardsListRequest(args: RequestArgs): { listId: string } {
   return {
-    listId: validateString(args.listId, 'listId'),
+    listId: requireString(args, 'listId'),
   };
 }
 
-export function validateGetRecentActivityRequest(args: Record<string, unknown>): {
+export function validateGetListsRequest(args: RequestArgs): { boardId?: string } {
+  return {
+    boardId: optionalString(args, 'boardId'),
+  };
+}
+
+export function validateGetRecentActivityRequest(args: RequestArgs): {
   limit?: number;
   boardId?: string;
 } {
   return {
-    limit: validateOptionalNumber(args.limit),
-    boardId: validateOptionalString((args as any).boardId),
+    limit: optionalNumber(args, 'limit'),
+    boardId: optionalString(args, 'boardId'),
   };
 }
 
-export function validateAddCardRequest(args: Record<string, unknown>): {
+export function validateAddCardRequest(args: RequestArgs): {
   listId: string;
   name: string;
   description?: string;
   dueDate?: string;
   labels?: string[];
 } {
-  if (!args.listId || !args.name) {
-    throw new McpError(ErrorCode.InvalidParams, 'listId and name are required');
-  }
   return {
-    listId: validateString(args.listId, 'listId'),
-    name: validateString(args.name, 'name'),
-    description: validateOptionalString(args.description),
-    dueDate: validateOptionalString(args.dueDate),
-    labels: validateOptionalStringArray(args.labels),
+    listId: requireString(args, 'listId'),
+    name: requireString(args, 'name'),
+    description: optionalString(args, 'description'),
+    dueDate: optionalString(args, 'dueDate'),
+    labels: optionalStringArray(args, 'labels'),
   };
 }
 
-export function validateUpdateCardRequest(args: Record<string, unknown>): {
+export function validateUpdateCardRequest(args: RequestArgs): {
   cardId: string;
   name?: string;
   description?: string;
   dueDate?: string;
   labels?: string[];
 } {
-  if (!args.cardId) {
-    throw new McpError(ErrorCode.InvalidParams, 'cardId is required');
-  }
   return {
-    cardId: validateString(args.cardId, 'cardId'),
-    name: validateOptionalString(args.name),
-    description: validateOptionalString(args.description),
-    dueDate: validateOptionalString(args.dueDate),
-    labels: validateOptionalStringArray(args.labels),
+    cardId: requireString(args, 'cardId'),
+    name: optionalString(args, 'name'),
+    description: optionalString(args, 'description'),
+    dueDate: optionalString(args, 'dueDate'),
+    labels: optionalStringArray(args, 'labels'),
   };
 }
 
-export function validateArchiveCardRequest(args: Record<string, unknown>): { cardId: string } {
-  if (!args.cardId) {
-    throw new McpError(ErrorCode.InvalidParams, 'cardId is required');
-  }
+export function validateArchiveCardRequest(args: RequestArgs): { cardId: string } {
   return {
-    cardId: validateString(args.cardId, 'cardId'),
+    cardId: requireString(args, 'cardId'),
   };
 }
 
-export function validateAddListRequest(args: Record<string, unknown>): {
+export function validateAddListRequest(args: RequestArgs): {
   name: string;
   boardId?: string;
 } {
-  if (!args.name) {
-    throw new McpError(ErrorCode.InvalidParams, 'name is required');
-  }
   return {
-    name: validateString(args.name, 'name'),
-    boardId: validateOptionalString((args as any).boardId),
+    name: requireString(args, 'name'),
+    boardId: optionalString(args, 'boardId'),
   };
 }
 
-export function validateArchiveListRequest(args: Record<string, unknown>): { listId: string } {
-  if (!args.listId) {
-    throw new McpError(ErrorCode.InvalidParams, 'listId is required');
-  }
+export function validateArchiveListRequest(args: RequestArgs): { listId: string } {
   return {
-    listId: validateString(args.listId, 'listId'),
+    listId: requireString(args, 'listId'),
   };
 }
 
-export function validateMoveCardRequest(args: Record<string, unknown>): {
+export function validateMoveCardRequest(args: RequestArgs): {
   cardId: string;
   listId: string;
 } {
-  if (!args.cardId || !args.listId) {
-    throw new McpError(ErrorCode.InvalidParams, 'cardId and listId are required');
-  }
   return {
-    cardId: validateString(args.cardId, 'cardId'),
-    listId: validateString(args.listId, 'listId'),
+    cardId: requireString(args, 'cardId'),
+    listId: requireString(args, 'listId'),
   };
 }
 
-export function validateAttachImageRequest(args: Record<string, unknown>): {
+export function validateAttachImageRequest(args: RequestArgs): {
   cardId: string;
   imageUrl: string;
   name?: string;
 } {
-  if (!args.cardId || !args.imageUrl) {
-    throw new McpError(ErrorCode.InvalidParams, 'cardId and imageUrl are required');
-  }
-
-  // Validate image URL format
-  const imageUrl = validateString(args.imageUrl, 'imageUrl');
-  try {
-    new URL(imageUrl);
-  } catch (e) {
-    throw new McpError(ErrorCode.InvalidParams, 'imageUrl must be a valid URL');
-  }
+  const imageUrl = validateUrl(requireString(args, 'imageUrl'), 'imageUrl');
 
   return {
-    cardId: validateString(args.cardId, 'cardId'),
-    imageUrl: imageUrl,
-    name: validateOptionalString(args.name),
+    cardId: requireString(args, 'cardId'),
+    imageUrl,
+    name: optionalString(args, 'name'),
   };
 }
 
-// Validate CreateChecklistOnCard
-export function validateCreateChecklistRequest(args: Record<string, unknown>): {
+export function validateCreateChecklistRequest(args: RequestArgs): {
   cardId: string;
   name?: string;
   idChecklistSource?: string;
   pos?: string | number;
 } {
-  if (typeof args.cardId !== 'string') {
-    throw new McpError(ErrorCode.InvalidParams, 'cardId must be a string');
-  }
-  if (args.name !== undefined && typeof args.name !== 'string') {
-    throw new McpError(ErrorCode.InvalidParams, 'name must be a string if provided');
-  }
-  if (args.idChecklistSource !== undefined && typeof args.idChecklistSource !== 'string') {
-    throw new McpError(ErrorCode.InvalidParams, 'idChecklistSource must be a string if provided');
-  }
-  if (args.pos !== undefined && typeof args.pos !== 'string' && typeof args.pos !== 'number') {
-    throw new McpError(ErrorCode.InvalidParams, 'pos must be a string or number if provided');
-  }
-  return args as {
-    cardId: string;
-    name?: string;
-    idChecklistSource?: string;
-    pos?: string | number;
+  return {
+    cardId: requireString(args, 'cardId'),
+    name: optionalString(args, 'name'),
+    idChecklistSource: optionalString(args, 'idChecklistSource'),
+    pos: optionalStringOrNumber(args, 'pos'),
   };
 }
 
-// Validate UpdateCheckItemOnCard
-export function validateUpdateCheckItemRequest(args: Record<string, unknown>): {
+export function validateUpdateCheckItemRequest(args: RequestArgs): {
   cardId: string;
   idCheckItem: string;
   name?: string;
@@ -200,48 +220,20 @@ export function validateUpdateCheckItemRequest(args: Record<string, unknown>): {
   dueReminder?: number;
   idMember?: string;
 } {
-  if (typeof args.cardId !== 'string') {
-    throw new McpError(ErrorCode.InvalidParams, 'cardId must be a string');
-  }
-  if (typeof args.idCheckItem !== 'string') {
-    throw new McpError(ErrorCode.InvalidParams, 'idCheckItem must be a string');
-  }
-  if (args.name !== undefined && typeof args.name !== 'string') {
-    throw new McpError(ErrorCode.InvalidParams, 'name must be a string if provided');
-  }
-  if (args.state !== undefined && typeof args.state !== 'string') {
-    throw new McpError(ErrorCode.InvalidParams, 'state must be a string if provided');
-  }
-  if (args.idChecklist !== undefined && typeof args.idChecklist !== 'string') {
-    throw new McpError(ErrorCode.InvalidParams, 'idChecklist must be a string if provided');
-  }
-  if (args.pos !== undefined && typeof args.pos !== 'string' && typeof args.pos !== 'number') {
-    throw new McpError(ErrorCode.InvalidParams, 'pos must be a string or number if provided');
-  }
-  if (args.due !== undefined && typeof args.due !== 'string') {
-    throw new McpError(ErrorCode.InvalidParams, 'due must be a string if provided');
-  }
-  if (args.dueReminder !== undefined && typeof args.dueReminder !== 'number') {
-    throw new McpError(ErrorCode.InvalidParams, 'dueReminder must be a number if provided');
-  }
-  if (args.idMember !== undefined && typeof args.idMember !== 'string') {
-    throw new McpError(ErrorCode.InvalidParams, 'idMember must be a string if provided');
-  }
-  return args as {
-    cardId: string;
-    idCheckItem: string;
-    name?: string;
-    state?: string;
-    idChecklist?: string;
-    pos?: string | number;
-    due?: string;
-    dueReminder?: number;
-    idMember?: string;
+  return {
+    cardId: requireString(args, 'cardId'),
+    idCheckItem: requireString(args, 'idCheckItem'),
+    name: optionalString(args, 'name'),
+    state: optionalString(args, 'state'),
+    idChecklist: optionalString(args, 'idChecklist'),
+    pos: optionalStringOrNumber(args, 'pos'),
+    due: optionalString(args, 'due'),
+    dueReminder: optionalNumber(args, 'dueReminder'),
+    idMember: optionalString(args, 'idMember'),
   };
 }
 
-// Validate CreateCheckItemOnChecklist
-export function validateCreateCheckItemOnChecklistRequest(args: Record<string, unknown>): {
+export function validateCreateCheckItemOnChecklistRequest(args: RequestArgs): {
   checklistId: string;
   name: string;
   pos?: string | number;
@@ -250,110 +242,63 @@ export function validateCreateCheckItemOnChecklistRequest(args: Record<string, u
   dueReminder?: number;
   idMember?: string;
 } {
-  if (typeof args.checklistId !== 'string') {
-    throw new McpError(ErrorCode.InvalidParams, 'checklistId must be a string');
-  }
-  if (typeof args.name !== 'string') {
-    throw new McpError(ErrorCode.InvalidParams, 'name must be a string');
-  }
-  if (args.pos !== undefined && typeof args.pos !== 'string' && typeof args.pos !== 'number') {
-    throw new McpError(ErrorCode.InvalidParams, 'pos must be a string or number if provided');
-  }
-  if (args.checked !== undefined && typeof args.checked !== 'boolean') {
-    throw new McpError(ErrorCode.InvalidParams, 'checked must be a boolean if provided');
-  }
-  if (args.due !== undefined && typeof args.due !== 'string') {
-    throw new McpError(ErrorCode.InvalidParams, 'due must be a string if provided');
-  }
-  if (args.dueReminder !== undefined && typeof args.dueReminder !== 'number') {
-    throw new McpError(ErrorCode.InvalidParams, 'dueReminder must be a number if provided');
-  }
-  if (args.idMember !== undefined && typeof args.idMember !== 'string') {
-    throw new McpError(ErrorCode.InvalidParams, 'idMember must be a string if provided');
-  }
-  return args as {
-    checklistId: string;
-    name: string;
-    pos?: string | number;
-    checked?: boolean;
-    due?: string;
-    dueReminder?: number;
-    idMember?: string;
+  return {
+    checklistId: requireString(args, 'checklistId'),
+    name: requireString(args, 'name'),
+    pos: optionalStringOrNumber(args, 'pos'),
+    checked: optionalBoolean(args, 'checked'),
+    due: optionalString(args, 'due'),
+    dueReminder: optionalNumber(args, 'dueReminder'),
+    idMember: optionalString(args, 'idMember'),
   };
 }
 
-// Validate Label actions
-export function validateGetLabelRequest(args: Record<string, unknown>): { id: string } {
-  if (typeof args.id !== 'string') {
-    throw new McpError(ErrorCode.InvalidParams, 'id must be a string');
-  }
-  return { id: args.id };
+export function validateGetLabelRequest(args: RequestArgs): { id: string } {
+  return {
+    id: requireString(args, 'id'),
+  };
 }
 
-export function validateCreateLabelRequest(args: Record<string, unknown>): {
+export function validateCreateLabelRequest(args: RequestArgs): {
   name: string;
   color: string;
   idBoard: string;
 } {
-  if (typeof args.name !== 'string') {
-    throw new McpError(ErrorCode.InvalidParams, 'name must be a string');
-  }
-  if (typeof args.color !== 'string') {
-    throw new McpError(ErrorCode.InvalidParams, 'color must be a string');
-  }
-  if (typeof args.idBoard !== 'string') {
-    throw new McpError(ErrorCode.InvalidParams, 'idBoard must be a string');
-  }
-  return { name: args.name, color: args.color, idBoard: args.idBoard };
+  return {
+    name: requireString(args, 'name'),
+    color: requireString(args, 'color'),
+    idBoard: requireString(args, 'idBoard'),
+  };
 }
 
-export function validateUpdateLabelRequest(args: Record<string, unknown>): {
+export function validateUpdateLabelRequest(args: RequestArgs): {
   id: string;
   name?: string;
   color?: string;
 } {
-  if (typeof args.id !== 'string') {
-    throw new McpError(ErrorCode.InvalidParams, 'id must be a string');
-  }
-  if (args.name !== undefined && typeof args.name !== 'string') {
-    throw new McpError(ErrorCode.InvalidParams, 'name must be a string if provided');
-  }
-  if (args.color !== undefined && typeof args.color !== 'string') {
-    throw new McpError(ErrorCode.InvalidParams, 'color must be a string if provided');
-  }
-  return args as { id: string; name?: string; color?: string };
-}
-
-// Validate Add/Remove Member actions
-export function validateAddMemberToCardRequest(args: Record<string, unknown>): {
-  cardId: string;
-  memberId: string;
-} {
-  if (typeof args.cardId !== 'string') {
-    throw new McpError(ErrorCode.InvalidParams, 'cardId must be a string');
-  }
-  if (typeof args.memberId !== 'string') {
-    throw new McpError(ErrorCode.InvalidParams, 'memberId must be a string');
-  }
-  return { cardId: args.cardId, memberId: args.memberId };
-}
-
-export function validateRemoveMemberFromCardRequest(args: Record<string, unknown>): {
-  cardId: string;
-  memberId: string;
-} {
-  if (typeof args.cardId !== 'string') {
-    throw new McpError(ErrorCode.InvalidParams, 'cardId must be a string');
-  }
-  if (typeof args.memberId !== 'string') {
-    throw new McpError(ErrorCode.InvalidParams, 'memberId must be a string');
-  }
-  return { cardId: args.cardId, memberId: args.memberId };
-}
-
-// Validate GetLists with optional board override
-export function validateGetListsRequest(args: Record<string, unknown>): { boardId?: string } {
   return {
-    boardId: validateOptionalString((args as any).boardId),
+    id: requireString(args, 'id'),
+    name: optionalString(args, 'name'),
+    color: optionalString(args, 'color'),
+  };
+}
+
+export function validateAddMemberToCardRequest(args: RequestArgs): {
+  cardId: string;
+  memberId: string;
+} {
+  return {
+    cardId: requireString(args, 'cardId'),
+    memberId: requireString(args, 'memberId'),
+  };
+}
+
+export function validateRemoveMemberFromCardRequest(args: RequestArgs): {
+  cardId: string;
+  memberId: string;
+} {
+  return {
+    cardId: requireString(args, 'cardId'),
+    memberId: requireString(args, 'memberId'),
   };
 }

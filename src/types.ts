@@ -81,8 +81,21 @@ export interface TrelloAttachment {
   isUpload: boolean;
 }
 
+export interface TrelloChecklist {
+  id: string;
+  name: string;
+  idBoard?: string;
+  idCard?: string;
+}
+
+export interface TrelloCheckItem {
+  id: string;
+  name: string;
+  state?: string;
+  due?: string | null;
+}
+
 export interface RateLimiter {
-  canMakeRequest(): boolean;
   waitForAvailableToken(): Promise<void>;
 }
 

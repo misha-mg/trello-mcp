@@ -10,29 +10,82 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { TrelloClient } from './trello-client.js';
 import {
+  validateAddCardRequest,
+  validateAddListRequest,
+  validateAddMemberToCardRequest,
+  validateArchiveCardRequest,
+  validateArchiveListRequest,
+  validateAttachImageRequest,
+  validateCreateCheckItemOnChecklistRequest,
+  validateCreateChecklistRequest,
+  validateCreateLabelRequest,
   validateGetCardsListRequest,
+  validateGetLabelRequest,
   validateGetListsRequest,
   validateGetRecentActivityRequest,
-  validateAddCardRequest,
-  validateUpdateCardRequest,
-  validateArchiveCardRequest,
-  validateAddListRequest,
-  validateArchiveListRequest,
   validateMoveCardRequest,
-  validateAttachImageRequest,
-  validateCreateChecklistRequest,
-  validateUpdateCheckItemRequest,
-  validateCreateCheckItemOnChecklistRequest,
-  validateGetLabelRequest,
-  validateCreateLabelRequest,
-  validateUpdateLabelRequest,
-  validateAddMemberToCardRequest,
   validateRemoveMemberFromCardRequest,
+  validateUpdateCardRequest,
+  validateUpdateCheckItemRequest,
+  validateUpdateLabelRequest,
 } from './validators.js';
 
+const SERVER_VERSION = '0.2.1';
+
+type ToolArguments = Record<string, unknown>;
+type ToolInputSchema = {
+  type: 'object';
+  properties: Record<string, unknown>;
+  required: string[];
+};
+type ToolHandler = (args: ToolArguments) => Promise<unknown>;
+
+interface ToolDefinition {
+  name: string;
+  description: string;
+  inputSchema: ToolInputSchema;
+  handler: ToolHandler;
+}
+
+function objectSchema(
+  properties: Record<string, unknown>,
+  required: string[] = []
+): ToolInputSchema {
+  return {
+    type: 'object',
+    properties,
+    required,
+  };
+}
+
+function jsonResponse(payload: unknown): {
+  content: Array<{ type: 'text'; text: string }>;
+  isError?: boolean;
+} {
+  return {
+    content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }],
+  };
+}
+
+function errorResponse(error: unknown): {
+  content: Array<{ type: 'text'; text: string }>;
+  isError: boolean;
+} {
+  return {
+    content: [
+      {
+        type: 'text',
+        text: error instanceof Error ? error.message : 'Unknown error occurred',
+      },
+    ],
+    isError: true,
+  };
+}
+
 class TrelloServer {
-  private server: Server;
-  private trelloClient: TrelloClient;
+  private readonly server: Server;
+  private readonly trelloClient: TrelloClient;
+  private readonly toolMap: Map<string, ToolDefinition>;
 
   constructor() {
     const apiKey = process.env.TRELLO_API_KEY;
@@ -46,11 +99,10 @@ class TrelloServer {
     }
 
     this.trelloClient = new TrelloClient({ apiKey, token, boardId });
-
     this.server = new Server(
       {
-        name: 'trello-server',
-        version: '0.1.1',
+        name: 'mcp-server-trello',
+        version: SERVER_VERSION,
       },
       {
         capabilities: {
@@ -58,10 +110,10 @@ class TrelloServer {
         },
       }
     );
+    this.toolMap = new Map(this.createToolDefinitions().map(tool => [tool.name, tool]));
 
     this.setupToolHandlers();
 
-    // Error handling
     this.server.onerror = error => console.error('[MCP Error]', error);
     process.on('SIGINT', async () => {
       await this.server.close();
@@ -69,617 +121,440 @@ class TrelloServer {
     });
   }
 
-  private setupToolHandlers() {
-    this.server.setRequestHandler(ListToolsRequestSchema, async (_args, _extra) => ({
-      tools: [
-        {
-          name: 'get_cards_by_list_id',
-          description: 'Fetch cards from a specific Trello list',
-          inputSchema: {
-            type: 'object',
-            properties: {
-              listId: {
-                type: 'string',
-                description: 'ID of the Trello list',
-              },
+  private createValidatedTool<T>(
+    name: string,
+    description: string,
+    inputSchema: ToolInputSchema,
+    validate: (args: ToolArguments) => T,
+    execute: (validatedArgs: T) => Promise<unknown>
+  ): ToolDefinition {
+    return {
+      name,
+      description,
+      inputSchema,
+      handler: async args => execute(validate(args)),
+    };
+  }
+
+  private createToolDefinitions(): ToolDefinition[] {
+    return [
+      this.createValidatedTool(
+        'get_cards_by_list_id',
+        'Fetch cards from a specific Trello list',
+        objectSchema(
+          {
+            listId: {
+              type: 'string',
+              description: 'ID of the Trello list',
             },
-            required: ['listId'],
           },
-        },
-        {
-          name: 'get_lists',
-          description: 'Retrieve all lists from the specified board',
-          inputSchema: {
-            type: 'object',
-            properties: {
-              boardId: {
-                type: 'string',
-                description: 'ID of the board to fetch lists from (optional)',
-              },
+          ['listId']
+        ),
+        validateGetCardsListRequest,
+        ({ listId }) => this.trelloClient.getCardsByList(listId)
+      ),
+      this.createValidatedTool(
+        'get_lists',
+        'Retrieve all lists from the specified board',
+        objectSchema({
+          boardId: {
+            type: 'string',
+            description: 'ID of the board to fetch lists from (optional)',
+          },
+        }),
+        validateGetListsRequest,
+        ({ boardId }) => this.trelloClient.getLists(boardId)
+      ),
+      {
+        name: 'get_boards',
+        description: 'Fetch boards that the authenticated member belongs to',
+        inputSchema: objectSchema({}),
+        handler: async () => this.trelloClient.getBoards(),
+      },
+      this.createValidatedTool(
+        'get_recent_activity',
+        'Fetch recent activity on the Trello board',
+        objectSchema({
+          limit: {
+            type: 'number',
+            description: 'Number of activities to fetch (default: 10)',
+          },
+          boardId: {
+            type: 'string',
+            description: 'ID of the board to fetch activity from (optional)',
+          },
+        }),
+        validateGetRecentActivityRequest,
+        ({ limit, boardId }) => this.trelloClient.getRecentActivity(limit, boardId)
+      ),
+      this.createValidatedTool(
+        'add_card_to_list',
+        'Add a new card to a specified list',
+        objectSchema(
+          {
+            listId: {
+              type: 'string',
+              description: 'ID of the list to add the card to',
             },
-            required: [],
-          },
-        },
-        {
-          name: 'get_boards',
-          description: 'Fetch boards that member belongs to',
-          inputSchema: {
-            type: 'object',
-            properties: {},
-            required: [],
-          },
-        },
-        {
-          name: 'get_recent_activity',
-          description: 'Fetch recent activity on the Trello board',
-          inputSchema: {
-            type: 'object',
-            properties: {
-              limit: {
-                type: 'number',
-                description: 'Number of activities to fetch (default: 10)',
-              },
-              boardId: {
-                type: 'string',
-                description: 'ID of the board to fetch activity from (optional)',
-              },
+            name: {
+              type: 'string',
+              description: 'Name of the card',
             },
-            required: [],
-          },
-        },
-        {
-          name: 'add_card_to_list',
-          description: 'Add a new card to a specified list',
-          inputSchema: {
-            type: 'object',
-            properties: {
-              listId: {
-                type: 'string',
-                description: 'ID of the list to add the card to',
-              },
-              name: {
-                type: 'string',
-                description: 'Name of the card',
-              },
-              description: {
-                type: 'string',
-                description: 'Description of the card',
-              },
-              dueDate: {
-                type: 'string',
-                description: 'Due date for the card (ISO 8601 format)',
-              },
-              labels: {
-                type: 'array',
-                items: {
-                  type: 'string',
-                },
-                description: 'Array of label IDs to apply to the card',
-              },
+            description: {
+              type: 'string',
+              description: 'Description of the card',
             },
-            required: ['listId', 'name'],
-          },
-        },
-        {
-          name: 'update_card_details',
-          description: "Update an existing card's details",
-          inputSchema: {
-            type: 'object',
-            properties: {
-              cardId: {
-                type: 'string',
-                description: 'ID of the card to update',
-              },
-              name: {
-                type: 'string',
-                description: 'New name for the card',
-              },
-              description: {
-                type: 'string',
-                description: 'New description for the card',
-              },
-              dueDate: {
-                type: 'string',
-                description: 'New due date for the card (ISO 8601 format)',
-              },
-              labels: {
-                type: 'array',
-                items: {
-                  type: 'string',
-                },
-                description: 'New array of label IDs for the card',
-              },
+            dueDate: {
+              type: 'string',
+              description: 'Due date for the card (ISO 8601 format)',
             },
-            required: ['cardId'],
-          },
-        },
-        {
-          name: 'archive_card',
-          description: 'Send a card to the archive',
-          inputSchema: {
-            type: 'object',
-            properties: {
-              cardId: {
+            labels: {
+              type: 'array',
+              items: {
                 type: 'string',
-                description: 'ID of the card to archive',
               },
+              description: 'Array of label IDs to apply to the card',
             },
-            required: ['cardId'],
           },
-        },
-        {
-          name: 'move_card',
-          description: 'Move a card to a different list',
-          inputSchema: {
-            type: 'object',
-            properties: {
-              cardId: {
-                type: 'string',
-                description: 'ID of the card to move',
-              },
-              listId: {
-                type: 'string',
-                description: 'ID of the target list',
-              },
+          ['listId', 'name']
+        ),
+        validateAddCardRequest,
+        validArgs => this.trelloClient.addCard(validArgs)
+      ),
+      this.createValidatedTool(
+        'update_card_details',
+        "Update an existing card's details",
+        objectSchema(
+          {
+            cardId: {
+              type: 'string',
+              description: 'ID of the card to update',
             },
-            required: ['cardId', 'listId'],
-          },
-        },
-        {
-          name: 'add_list_to_board',
-          description: 'Add a new list to the board',
-          inputSchema: {
-            type: 'object',
-            properties: {
-              name: {
-                type: 'string',
-                description: 'Name of the new list',
-              },
-              boardId: {
-                type: 'string',
-                description: 'ID of the board to add the list to (optional)',
-              },
+            name: {
+              type: 'string',
+              description: 'New name for the card',
             },
-            required: ['name'],
-          },
-        },
-        {
-          name: 'archive_list',
-          description: 'Send a list to the archive',
-          inputSchema: {
-            type: 'object',
-            properties: {
-              listId: {
-                type: 'string',
-                description: 'ID of the list to archive',
-              },
+            description: {
+              type: 'string',
+              description: 'New description for the card',
             },
-            required: ['listId'],
-          },
-        },
-        {
-          name: 'get_my_cards',
-          description: 'Fetch all cards assigned to the current user',
-          inputSchema: {
-            type: 'object',
-            properties: {},
-            required: [],
-          },
-        },
-        {
-          name: 'attach_image_to_card',
-          description: 'Attach an image to a card directly from a URL',
-          inputSchema: {
-            type: 'object',
-            properties: {
-              cardId: {
-                type: 'string',
-                description: 'ID of the card to attach the image to',
-              },
-              imageUrl: {
-                type: 'string',
-                description: 'URL of the image to attach',
-              },
-              name: {
-                type: 'string',
-                description: 'Optional name for the attachment (defaults to "Image Attachment")',
-              },
+            dueDate: {
+              type: 'string',
+              description: 'New due date for the card (ISO 8601 format)',
             },
-            required: ['cardId', 'imageUrl'],
-          },
-        },
-        {
-          name: 'create_checklist_on_card',
-          description: 'Create a new checklist on a specific card',
-          inputSchema: {
-            type: 'object',
-            properties: {
-              cardId: {
+            labels: {
+              type: 'array',
+              items: {
                 type: 'string',
-                description: 'ID of the card to create the checklist on',
               },
-              name: {
-                type: 'string',
-                description: 'Name of the checklist',
-              },
-              idChecklistSource: {
-                type: 'string',
-                description: 'ID of a checklist to copy items from (optional)',
-              },
-              pos: {
-                type: ['string', 'number'],
-                description:
-                  'Position of the checklist (top, bottom, or a positive number) (optional)',
-              },
+              description: 'New array of label IDs for the card',
             },
-            required: ['cardId'],
           },
-        },
-        {
-          name: 'update_checkitem_on_card',
-          description: 'Update an item in a checklist on a card',
-          inputSchema: {
-            type: 'object',
-            properties: {
-              cardId: { type: 'string', description: 'ID of the card to update the checkItem on' },
-              idCheckItem: { type: 'string', description: 'ID of the checkItem to update' },
-              name: { type: 'string', description: 'New name for the checkItem (optional)' },
-              state: {
-                type: 'string',
-                description: 'New state for the checkItem (incomplete or complete) (optional)',
-              },
-              idChecklist: {
-                type: 'string',
-                description: 'ID of the checklist the item belongs to (optional)',
-              },
-              pos: {
-                type: ['string', 'number'],
-                description: 'Position of the checklist item (optional)',
-              },
-              due: {
-                type: 'string',
-                description: 'Due date for the checklist item (ISO 8601 format) (optional)',
-              },
-              dueReminder: {
-                type: 'number',
-                description: 'Due reminder for the checklist item as minutes before due (optional)',
-              },
-              idMember: {
-                type: 'string',
-                description: 'ID of the member to assign to the checklist item (optional)',
-              },
+          ['cardId']
+        ),
+        validateUpdateCardRequest,
+        validArgs => this.trelloClient.updateCard(validArgs)
+      ),
+      this.createValidatedTool(
+        'archive_card',
+        'Send a card to the archive',
+        objectSchema(
+          {
+            cardId: {
+              type: 'string',
+              description: 'ID of the card to archive',
             },
-            required: ['cardId', 'idCheckItem'],
           },
-        },
-        {
-          name: 'create_checkitem_on_checklist',
-          description: 'Create a new check item on a specific checklist',
-          inputSchema: {
-            type: 'object',
-            properties: {
-              checklistId: {
-                type: 'string',
-                description: 'ID of the checklist to add the check item to',
-              },
-              name: { type: 'string', description: 'Name of the check item' },
-              pos: {
-                type: ['string', 'number'],
-                description: 'Position of the check item (optional)',
-              },
-              checked: {
-                type: 'boolean',
-                description: 'Initial checked state of the item (optional)',
-              },
-              due: {
-                type: 'string',
-                description: 'Due date for the check item (ISO 8601 format) (optional)',
-              },
-              dueReminder: {
-                type: 'number',
-                description: 'Minutes before due for due reminder (optional)',
-              },
-              idMember: {
-                type: 'string',
-                description: 'ID of the member to assign to the check item (optional)',
-              },
+          ['cardId']
+        ),
+        validateArchiveCardRequest,
+        ({ cardId }) => this.trelloClient.archiveCard(cardId)
+      ),
+      this.createValidatedTool(
+        'move_card',
+        'Move a card to a different list',
+        objectSchema(
+          {
+            cardId: {
+              type: 'string',
+              description: 'ID of the card to move',
             },
-            required: ['checklistId', 'name'],
-          },
-        },
-        {
-          name: 'get_label',
-          description: 'Get a label by ID',
-          inputSchema: {
-            type: 'object',
-            properties: {
-              id: { type: 'string', description: 'ID of the label to retrieve' },
+            listId: {
+              type: 'string',
+              description: 'ID of the target list',
             },
-            required: ['id'],
           },
-        },
-        {
-          name: 'create_label',
-          description: 'Create a new label on a board',
-          inputSchema: {
-            type: 'object',
-            properties: {
-              name: { type: 'string', description: 'Name of the label' },
-              color: { type: 'string', description: 'Color of the label' },
-              idBoard: { type: 'string', description: 'ID of the board to add the label to' },
+          ['cardId', 'listId']
+        ),
+        validateMoveCardRequest,
+        ({ cardId, listId }) => this.trelloClient.moveCard(cardId, listId)
+      ),
+      this.createValidatedTool(
+        'add_list_to_board',
+        'Add a new list to the board',
+        objectSchema(
+          {
+            name: {
+              type: 'string',
+              description: 'Name of the new list',
             },
-            required: ['name', 'color', 'idBoard'],
-          },
-        },
-        {
-          name: 'update_label',
-          description: "Update an existing label's details",
-          inputSchema: {
-            type: 'object',
-            properties: {
-              id: { type: 'string', description: 'ID of the label to update' },
-              name: { type: 'string', description: 'New name of the label (optional)' },
-              color: { type: 'string', description: 'New color of the label (optional)' },
+            boardId: {
+              type: 'string',
+              description: 'ID of the board to add the list to (optional)',
             },
-            required: ['id'],
           },
-        },
-        {
-          name: 'add_member_to_card',
-          description: 'Add a member to a card',
-          inputSchema: {
-            type: 'object',
-            properties: {
-              cardId: { type: 'string', description: 'ID of the card to add the member to' },
-              memberId: { type: 'string', description: 'ID of the member to add' },
+          ['name']
+        ),
+        validateAddListRequest,
+        ({ name, boardId }) => this.trelloClient.addList(name, boardId)
+      ),
+      this.createValidatedTool(
+        'archive_list',
+        'Send a list to the archive',
+        objectSchema(
+          {
+            listId: {
+              type: 'string',
+              description: 'ID of the list to archive',
             },
-            required: ['cardId', 'memberId'],
           },
-        },
-        {
-          name: 'remove_member_from_card',
-          description: 'Remove a member from a card',
-          inputSchema: {
-            type: 'object',
-            properties: {
-              cardId: { type: 'string', description: 'ID of the card to remove the member from' },
-              memberId: { type: 'string', description: 'ID of the member to remove' },
+          ['listId']
+        ),
+        validateArchiveListRequest,
+        ({ listId }) => this.trelloClient.archiveList(listId)
+      ),
+      {
+        name: 'get_my_cards',
+        description: 'Fetch all cards assigned to the current user',
+        inputSchema: objectSchema({}),
+        handler: async () => this.trelloClient.getMyCards(),
+      },
+      this.createValidatedTool(
+        'attach_image_to_card',
+        'Attach an image to a card directly from a URL',
+        objectSchema(
+          {
+            cardId: {
+              type: 'string',
+              description: 'ID of the card to attach the image to',
             },
-            required: ['cardId', 'memberId'],
+            imageUrl: {
+              type: 'string',
+              description: 'URL of the image to attach',
+            },
+            name: {
+              type: 'string',
+              description: 'Optional name for the attachment',
+            },
           },
-        },
-      ],
+          ['cardId', 'imageUrl']
+        ),
+        validateAttachImageRequest,
+        ({ cardId, imageUrl, name }) => this.trelloClient.attachImageToCard(cardId, imageUrl, name)
+      ),
+      this.createValidatedTool(
+        'create_checklist_on_card',
+        'Create a new checklist on a specific card',
+        objectSchema(
+          {
+            cardId: {
+              type: 'string',
+              description: 'ID of the card to create the checklist on',
+            },
+            name: {
+              type: 'string',
+              description: 'Name of the checklist',
+            },
+            idChecklistSource: {
+              type: 'string',
+              description: 'ID of a checklist to copy items from (optional)',
+            },
+            pos: {
+              type: ['string', 'number'],
+              description: 'Position of the checklist (top, bottom, or a positive number)',
+            },
+          },
+          ['cardId']
+        ),
+        validateCreateChecklistRequest,
+        ({ cardId, name, idChecklistSource, pos }) =>
+          this.trelloClient.createChecklistOnCard(cardId, name, idChecklistSource, pos)
+      ),
+      this.createValidatedTool(
+        'update_checkitem_on_card',
+        'Update an item in a checklist on a card',
+        objectSchema(
+          {
+            cardId: { type: 'string', description: 'ID of the card to update the check item on' },
+            idCheckItem: { type: 'string', description: 'ID of the check item to update' },
+            name: { type: 'string', description: 'New name for the check item' },
+            state: {
+              type: 'string',
+              description: 'New state for the check item (incomplete or complete)',
+            },
+            idChecklist: {
+              type: 'string',
+              description: 'ID of the checklist the item belongs to',
+            },
+            pos: {
+              type: ['string', 'number'],
+              description: 'Position of the checklist item',
+            },
+            due: {
+              type: 'string',
+              description: 'Due date for the checklist item (ISO 8601 format)',
+            },
+            dueReminder: {
+              type: 'number',
+              description: 'Due reminder in minutes before the due date',
+            },
+            idMember: {
+              type: 'string',
+              description: 'ID of the member to assign to the checklist item',
+            },
+          },
+          ['cardId', 'idCheckItem']
+        ),
+        validateUpdateCheckItemRequest,
+        validArgs => this.trelloClient.updateCheckItemOnCard(validArgs)
+      ),
+      this.createValidatedTool(
+        'create_checkitem_on_checklist',
+        'Create a new check item on a specific checklist',
+        objectSchema(
+          {
+            checklistId: {
+              type: 'string',
+              description: 'ID of the checklist to add the check item to',
+            },
+            name: {
+              type: 'string',
+              description: 'Name of the check item',
+            },
+            pos: {
+              type: ['string', 'number'],
+              description: 'Position of the check item',
+            },
+            checked: {
+              type: 'boolean',
+              description: 'Initial checked state of the item',
+            },
+            due: {
+              type: 'string',
+              description: 'Due date for the check item (ISO 8601 format)',
+            },
+            dueReminder: {
+              type: 'number',
+              description: 'Minutes before due for the reminder',
+            },
+            idMember: {
+              type: 'string',
+              description: 'ID of the member to assign to the check item',
+            },
+          },
+          ['checklistId', 'name']
+        ),
+        validateCreateCheckItemOnChecklistRequest,
+        validArgs => this.trelloClient.createCheckItemOnChecklist(validArgs)
+      ),
+      this.createValidatedTool(
+        'get_label',
+        'Get a label by ID',
+        objectSchema(
+          {
+            id: {
+              type: 'string',
+              description: 'ID of the label to retrieve',
+            },
+          },
+          ['id']
+        ),
+        validateGetLabelRequest,
+        ({ id }) => this.trelloClient.getLabel(id)
+      ),
+      this.createValidatedTool(
+        'create_label',
+        'Create a new label on a board',
+        objectSchema(
+          {
+            name: { type: 'string', description: 'Name of the label' },
+            color: { type: 'string', description: 'Color of the label' },
+            idBoard: { type: 'string', description: 'ID of the board to add the label to' },
+          },
+          ['name', 'color', 'idBoard']
+        ),
+        validateCreateLabelRequest,
+        validArgs => this.trelloClient.createLabel(validArgs)
+      ),
+      this.createValidatedTool(
+        'update_label',
+        "Update an existing label's details",
+        objectSchema(
+          {
+            id: { type: 'string', description: 'ID of the label to update' },
+            name: { type: 'string', description: 'New name of the label' },
+            color: { type: 'string', description: 'New color of the label' },
+          },
+          ['id']
+        ),
+        validateUpdateLabelRequest,
+        validArgs => this.trelloClient.updateLabel(validArgs)
+      ),
+      this.createValidatedTool(
+        'add_member_to_card',
+        'Add a member to a card',
+        objectSchema(
+          {
+            cardId: { type: 'string', description: 'ID of the card to add the member to' },
+            memberId: { type: 'string', description: 'ID of the member to add' },
+          },
+          ['cardId', 'memberId']
+        ),
+        validateAddMemberToCardRequest,
+        ({ cardId, memberId }) => this.trelloClient.addMemberToCard(cardId, memberId)
+      ),
+      this.createValidatedTool(
+        'remove_member_from_card',
+        'Remove a member from a card',
+        objectSchema(
+          {
+            cardId: { type: 'string', description: 'ID of the card to remove the member from' },
+            memberId: { type: 'string', description: 'ID of the member to remove' },
+          },
+          ['cardId', 'memberId']
+        ),
+        validateRemoveMemberFromCardRequest,
+        ({ cardId, memberId }) => this.trelloClient.removeMemberFromCard(cardId, memberId)
+      ),
+    ];
+  }
+
+  private setupToolHandlers(): void {
+    this.server.setRequestHandler(ListToolsRequestSchema, async () => ({
+      tools: Array.from(this.toolMap.values()).map(({ name, description, inputSchema }) => ({
+        name,
+        description,
+        inputSchema,
+      })),
     }));
 
-    this.server.setRequestHandler(CallToolRequestSchema, async (request, _extra) => {
+    this.server.setRequestHandler(CallToolRequestSchema, async request => {
       try {
-        if (!request.params.arguments) {
-          throw new McpError(ErrorCode.InvalidParams, 'Missing arguments');
+        const tool = this.toolMap.get(request.params.name);
+
+        if (!tool) {
+          throw new McpError(ErrorCode.MethodNotFound, `Unknown tool: ${request.params.name}`);
         }
 
-        const args = request.params.arguments as Record<string, unknown>;
-
-        switch (request.params.name) {
-          case 'get_cards_by_list_id': {
-            const validArgs = validateGetCardsListRequest(args);
-            const cards = await this.trelloClient.getCardsByList(validArgs.listId);
-            return {
-              content: [{ type: 'text', text: JSON.stringify(cards, null, 2) }],
-            };
-          }
-
-          case 'get_lists': {
-            const validArgs = validateGetListsRequest(args);
-            const lists = await this.trelloClient.getLists(validArgs.boardId);
-            return {
-              content: [{ type: 'text', text: JSON.stringify(lists, null, 2) }],
-            };
-          }
-
-          case 'get_boards': {
-            const boards = await this.trelloClient.getBoards();
-            return {
-              content: [{ type: 'text', text: JSON.stringify(boards, null, 2) }],
-            };
-          }
-
-          case 'get_recent_activity': {
-            const validArgs = validateGetRecentActivityRequest(args);
-            const activity = await this.trelloClient.getRecentActivity(
-              validArgs.limit,
-              validArgs.boardId
-            );
-            return {
-              content: [{ type: 'text', text: JSON.stringify(activity, null, 2) }],
-            };
-          }
-
-          case 'add_card_to_list': {
-            const validArgs = validateAddCardRequest(args);
-            const card = await this.trelloClient.addCard(validArgs);
-            return {
-              content: [{ type: 'text', text: JSON.stringify(card, null, 2) }],
-            };
-          }
-
-          case 'update_card_details': {
-            const validArgs = validateUpdateCardRequest(args);
-            const card = await this.trelloClient.updateCard(validArgs);
-            return {
-              content: [{ type: 'text', text: JSON.stringify(card, null, 2) }],
-            };
-          }
-
-          case 'archive_card': {
-            const validArgs = validateArchiveCardRequest(args);
-            const card = await this.trelloClient.archiveCard(validArgs.cardId);
-            return {
-              content: [{ type: 'text', text: JSON.stringify(card, null, 2) }],
-            };
-          }
-
-          case 'move_card': {
-            const validArgs = validateMoveCardRequest(args);
-            const card = await this.trelloClient.moveCard(validArgs.cardId, validArgs.listId);
-            return {
-              content: [{ type: 'text', text: JSON.stringify(card, null, 2) }],
-            };
-          }
-
-          case 'add_list_to_board': {
-            const validArgs = validateAddListRequest(args);
-            const list = await this.trelloClient.addList(validArgs.name, validArgs.boardId);
-            return {
-              content: [{ type: 'text', text: JSON.stringify(list, null, 2) }],
-            };
-          }
-
-          case 'archive_list': {
-            const validArgs = validateArchiveListRequest(args);
-            const list = await this.trelloClient.archiveList(validArgs.listId);
-            return {
-              content: [{ type: 'text', text: JSON.stringify(list, null, 2) }],
-            };
-          }
-
-          case 'get_my_cards': {
-            const cards = await this.trelloClient.getMyCards();
-            return {
-              content: [{ type: 'text', text: JSON.stringify(cards, null, 2) }],
-            };
-          }
-
-          case 'attach_image_to_card': {
-            const validArgs = validateAttachImageRequest(args);
-            const attachment = await this.trelloClient.attachImageToCard(
-              validArgs.cardId,
-              validArgs.imageUrl,
-              validArgs.name
-            );
-            return {
-              content: [{ type: 'text', text: JSON.stringify(attachment, null, 2) }],
-            };
-          }
-
-          case 'create_checklist_on_card': {
-            const validArgs = validateCreateChecklistRequest(args);
-            const checklist = await this.trelloClient.createChecklistOnCard(
-              validArgs.cardId,
-              validArgs.name,
-              validArgs.idChecklistSource,
-              validArgs.pos
-            );
-            return {
-              content: [{ type: 'text', text: JSON.stringify(checklist, null, 2) }],
-            };
-          }
-
-          case 'update_checkitem_on_card': {
-            const validArgs = validateUpdateCheckItemRequest(args);
-            const updatedItem = await this.trelloClient.updateCheckItemOnCard({
-              cardId: validArgs.cardId,
-              idCheckItem: validArgs.idCheckItem,
-              name: validArgs.name,
-              state: validArgs.state,
-              idChecklist: validArgs.idChecklist,
-              pos: validArgs.pos,
-              due: validArgs.due,
-              dueReminder: validArgs.dueReminder,
-              idMember: validArgs.idMember,
-            });
-            return {
-              content: [{ type: 'text', text: JSON.stringify(updatedItem, null, 2) }],
-            };
-          }
-
-          case 'create_checkitem_on_checklist': {
-            const validArgs = validateCreateCheckItemOnChecklistRequest(args);
-            const newItem = await this.trelloClient.createCheckItemOnChecklist({
-              checklistId: validArgs.checklistId,
-              name: validArgs.name,
-              pos: validArgs.pos,
-              checked: validArgs.checked,
-              due: validArgs.due,
-              dueReminder: validArgs.dueReminder,
-              idMember: validArgs.idMember,
-            });
-            return {
-              content: [{ type: 'text', text: JSON.stringify(newItem, null, 2) }],
-            };
-          }
-
-          case 'get_label': {
-            const validArgs = validateGetLabelRequest(args);
-            const label = await this.trelloClient.getLabel(validArgs.id);
-            return {
-              content: [{ type: 'text', text: JSON.stringify(label, null, 2) }],
-            };
-          }
-
-          case 'create_label': {
-            const validArgs = validateCreateLabelRequest(args);
-            const label = await this.trelloClient.createLabel({
-              name: validArgs.name,
-              color: validArgs.color,
-              idBoard: validArgs.idBoard,
-            });
-            return {
-              content: [{ type: 'text', text: JSON.stringify(label, null, 2) }],
-            };
-          }
-
-          case 'update_label': {
-            const validArgs = validateUpdateLabelRequest(args);
-            const label = await this.trelloClient.updateLabel({
-              id: validArgs.id,
-              name: validArgs.name,
-              color: validArgs.color,
-            });
-            return {
-              content: [{ type: 'text', text: JSON.stringify(label, null, 2) }],
-            };
-          }
-
-          case 'add_member_to_card': {
-            const validArgs = validateAddMemberToCardRequest(args);
-            const card = await this.trelloClient.addMemberToCard(
-              validArgs.cardId,
-              validArgs.memberId
-            );
-            return {
-              content: [{ type: 'text', text: JSON.stringify(card, null, 2) }],
-            };
-          }
-
-          case 'remove_member_from_card': {
-            const validArgs = validateRemoveMemberFromCardRequest(args);
-            const result = await this.trelloClient.removeMemberFromCard(
-              validArgs.cardId,
-              validArgs.memberId
-            );
-            return {
-              content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
-            };
-          }
-
-          default:
-            throw new McpError(ErrorCode.MethodNotFound, `Unknown tool: ${request.params.name}`);
-        }
-      } catch (error: any) {
-        return {
-          content: [
-            {
-              type: 'text',
-              text: error instanceof Error ? error.message : 'Unknown error occurred',
-            },
-          ],
-          isError: true,
-        };
+        const args = (request.params.arguments ?? {}) as ToolArguments;
+        return jsonResponse(await tool.handler(args));
+      } catch (error) {
+        return errorResponse(error);
       }
     });
   }
 
-  async run() {
+  async run(): Promise<void> {
     const transport = new StdioServerTransport();
     await this.server.connect(transport);
     console.error('Trello MCP server running on stdio');
